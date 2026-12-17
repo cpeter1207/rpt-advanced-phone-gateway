@@ -1,9 +1,11 @@
 """Extract signed native prerequisites in an isolated CI workspace."""
 
 import hashlib
+import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ARCHIVE = "https://cpeter1207.github.io/USBRadioPlus"
@@ -65,6 +67,35 @@ def extract(packages, destination):
         subprocess.run(["dpkg-deb", "-x", archive, destination], check=True)
 
 
+def update_signed_index(apt, root):
+    """Retry CDN generation skew, never accepting an unauthenticated index."""
+    for delay in (0, 5, 15, 30):
+        if delay:
+            time.sleep(delay)
+        lists = Path(tempfile.mkdtemp(prefix="lists-", dir=root))
+        lists.chmod(0o755)
+        (lists / "partial").mkdir()
+        attempt = [*apt, "-o", f"Dir::State::lists={lists}"]
+        result = subprocess.run(
+            [*attempt, "update"],
+            cwd=root,
+            env={**os.environ, "LC_ALL": "C"},
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            check=False,
+        )
+        print(result.stdout, end="", flush=True)
+        if result.returncode == 0:
+            return attempt
+        if delay != 30 and (
+            "File has unexpected size" in result.stdout
+            or "Hash Sum mismatch" in result.stdout
+        ):
+            continue
+        result.check_returncode()
+
+
 def prepare(destination):
     """Use only the project's signed APT index, without installing a service."""
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -84,9 +115,17 @@ def prepare(destination):
         key.chmod(0o644)
         source = root / "release.list"
         source.write_text(f"deb [signed-by={key}] {ARCHIVE} trixie main\n")
-        (root / "lists/partial").mkdir(parents=True)
+        (root / "archives/partial").mkdir(parents=True)
+        config = root / "apt.conf"
+        config.write_text(
+            "#clear APT::Update::Post-Invoke;\n#clear APT::Update::Post-Invoke-Success;\n"
+        )
         apt = [
             "apt-get",
+            "-c",
+            str(config),
+            "-o",
+            f"Dir::Cache::archives={root / 'archives'}",
             "-o",
             f"Dir::Etc::sourcelist={source}",
             "-o",
@@ -94,15 +133,13 @@ def prepare(destination):
             "-o",
             "Dir::State::status=/dev/null",
             "-o",
-            f"Dir::State::lists={root / 'lists'}",
-            "-o",
             "APT::Update::Error-Mode=any",
             "-o",
             "Dir::Cache::pkgcache=",
             "-o",
             "Dir::Cache::srcpkgcache=",
         ]
-        subprocess.run([*apt, "update"], cwd=root, check=True)
+        apt = update_signed_index(apt, root)
         subprocess.run([*apt, "download", *PROVIDERS], cwd=root, check=True)
         sdk = root / "sdk"
         extract(root, sdk)
