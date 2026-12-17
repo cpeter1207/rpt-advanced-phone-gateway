@@ -1,0 +1,13 @@
+[Unit]
+Description=RPT Advanced private phone registration endpoint
+
+[Socket]
+ListenStream=/run/rpt-advanced-phone-gateway.sock
+SocketUser=rpt-advanced
+SocketMode=0600
+Accept=yes
+MaxConnections=8192
+Backlog=8192
+TriggerLimitIntervalSec=60
+TriggerLimitBurst=16384
+RemoveOnStop=yes
