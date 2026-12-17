@@ -1,0 +1,31 @@
+Source: rpt-advanced-phone-gateway
+Section: hamradio
+Priority: optional
+Maintainer: Chris Peterson <cpeter1207@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), cargo (>= 1.88), rustc (>= 1.88), libclang-dev,
+ librptadv-product-dev (>= 0.1.0~alpha30-1) <!pkg.rpt-advanced-phone-gateway.sdk>,
+ librptadv-jitter-adapter-dev (>= 0.1.0~alpha30-1) <!pkg.rpt-advanced-phone-gateway.sdk>,
+ librptadv-iax2-client-dev (>= 0.1.0~alpha16) <!pkg.rpt-advanced-phone-gateway.sdk>, librptadv-codec-dev (>= 0.1.0~alpha2) <!pkg.rpt-advanced-phone-gateway.sdk>,
+ libusbradioplus-product-dev (>= 0.1.0~alpha40-1) <!pkg.rpt-advanced-phone-gateway.sdk>,
+ librptadv-gateway-pcm-dev (>= 0.1.0~alpha2-1) <!pkg.rpt-advanced-phone-gateway.sdk>,
+ python3 <!nocheck>, asl3-asterisk <!nocheck>, librptadv-sip-adapter2 <!nocheck !pkg.rpt-advanced-phone-gateway.sdk>,
+ librptadv-codec-g7111 (>= 0.1.0~alpha2) <!nocheck !pkg.rpt-advanced-phone-gateway.sdk>
+Standards-Version: 4.7.2
+Homepage: https://github.com/cpeter1207/rpt-advanced-phone-gateway
+Rules-Requires-Root: no
+
+Package: rpt-advanced-phone-gateway
+Architecture: amd64 arm64
+Depends: ${misc:Depends}, ${shlibs:Depends},
+ librptadv-sip-adapter2, librptadv-gateway-pcm1 (>= 0.1.0~alpha2-1),
+ librptadv-jitter-adapter1 (>= 0.1.0~alpha30-1),
+ librptadv-iax2-client2 (>= 0.1.0~alpha16),
+ librptadv-codec-gsm1 (>= 0.1.0~alpha2),
+ librptadv-codec-pcm1 (>= 0.1.0~alpha2),
+ librptadv-codec-spandsp1 (>= 0.1.0~alpha2),
+ librptadv-codec-ilbc1 (>= 0.1.0~alpha2),
+ librptadv-codec-g7111 (>= 0.1.0~alpha2)
+Description: supervised RPT Advanced private registration worker
+ One authenticated Unix stream can hold one private SIP or IAX2 account
+ registration. The socket and worker are installed inactive. Station account
+ ownership, call admission and media remain unchanged.

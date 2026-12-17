@@ -1,0 +1,38 @@
+[workspace]
+members = ["rust/private-phone-host", "rust/station-ipc"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+license = "GPL-2.0-or-later"
+rust-version = "1.88"
+version = "0.1.0-alpha1"
+
+[package]
+name = "rpt-advanced-phone-gateway"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+base64 = "0.22"
+nix = { version = "0.26", default-features = false, features = ["user", "fs"] }
+rptadv-private-phone-host = { path = "rust/private-phone-host" }
+rptadv-json.workspace = true
+rptadv-station-ipc = { path = "rust/station-ipc" }
+rptadv-gateway-media-sdk = { package = "rptadv-gateway-pcm-sdk", git = "https://github.com/cpeter1207/rpt-advanced-asl-gateway", rev = "0f4b9e8d8cd0196e122d977d2bb4ea7a1133a760" }
+rustix = { version = "1.1", features = ["time", "fs"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "=1.54.1", default-features = false, features = ["macros", "net", "rt", "time"] }
+uuid = { version = "1", default-features = false, features = ["serde", "v4"] }
+zeroize = "1"
+
+[workspace.dependencies]
+rptadv-json = { git = "https://github.com/cpeter1207/rpt_advanced.git", rev = "5751f384244e64f838729e7de3315a32d9042ef8" }
+rptadv-jitter-client = { git = "https://github.com/cpeter1207/rpt_advanced.git", rev = "5751f384244e64f838729e7de3315a32d9042ef8" }
+
+[dev-dependencies]
+rptadv-jitter-client.workspace = true
