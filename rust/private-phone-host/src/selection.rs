@@ -4,7 +4,7 @@ use crate::{
     accounts::Route,
     calls::{PrivateCall, SipPhones},
     phone::{PreparedAccount, Protocol},
-    sip_provider::Provider,
+    sip_provider::{Provider, Status},
 };
 use std::{
     collections::BTreeMap,
@@ -75,6 +75,7 @@ impl Providers {
     }
 }
 type Rows = BTreeMap<String, Arc<PreparedAccount>>;
+type SipRows<'a> = &'a [(String, Status)];
 
 /// The signaling owner delivers a uniquely authenticated transport to its frontend.
 /// Failure to transfer drops the call and initiates native retirement.
@@ -113,10 +114,10 @@ impl PendingSelection {
         table: &BTreeMap<String, (u64, u32)>,
         iax_ready: bool,
         iax_service: Result<(), Error>,
-        sip_ready: Result<bool, &Error>,
+        sip: Result<(bool, SipRows<'_>), &Error>,
     ) -> Option<Result<(), Error>> {
         let complete = iax_ready
-            && sip_ready == Ok(true)
+            && sip.is_ok_and(|(ready, _)| ready)
             && self.rows.len() == table.len()
             && self
                 .rows
@@ -125,8 +126,20 @@ impl PendingSelection {
         if complete {
             Some(Ok(()))
         } else if iax_service.is_err()
-            || sip_ready.is_err()
+            || sip.is_err()
             || table.values().any(|(_, state)| *state == 4)
+            // SIP may pass through Failed between samples. Stopped is still
+            // terminal for this exact desired generation, but stays retired in
+            // the public table and does not fail a rollback that removed it.
+            || sip.is_ok_and(|(_, rows)| {
+                rows.iter().any(|(account, status)| {
+                    status.state == 7
+                        && self.rows.get(account).is_some_and(|row| {
+                            row.protocol() == Protocol::Sip
+                                && row.generation() == status.generation
+                        })
+                })
+            })
             || self.started.elapsed() >= Duration::from_secs(70)
         {
             Some(Err(Error::Provider))
@@ -225,7 +238,7 @@ struct Worker {
 fn record_registrations(
     observed: &mut BTreeMap<String, (u64, u32)>,
     iax: Vec<(String, u64, u32)>,
-    sip: Result<&[(String, crate::sip_provider::Status)], &Error>,
+    sip: Result<SipRows<'_>, &Error>,
 ) {
     observed.clear();
     observed.extend(
@@ -379,15 +392,17 @@ impl Worker {
                         .as_ref()
                         .map_or_else(|| Ok((true, Vec::new())), SipPhones::observe);
                     let mut table = snapshot.lock().map_err(|_| Error::Provider)?;
+                    let sip_snapshot = sip_state
+                        .as_ref()
+                        .map(|(ready, entries)| (*ready, entries.as_slice()));
                     record_registrations(
                         &mut table,
                         iax_states,
-                        sip_state.as_ref().map(|(_, entries)| entries.as_slice()),
+                        sip_snapshot.map(|(_, entries)| entries),
                     );
-                    let sip_ready = sip_state.as_ref().map(|(ready, _)| *ready);
                     let resolution = pending
                         .as_ref()
-                        .and_then(|plan| plan.outcome(&table, iax_ready, serviced, sip_ready));
+                        .and_then(|plan| plan.outcome(&table, iax_ready, serviced, sip_snapshot));
                     if let Some(outcome) = resolution {
                         let sender = pending
                             .take()
@@ -957,31 +972,122 @@ pub(crate) mod dial_tests {
         };
         let mut observed = BTreeMap::from([(id.clone(), (1, 2))]);
         assert_eq!(
-            plan.outcome(&observed, true, Ok(()), Ok(true)),
+            plan.outcome(&observed, true, Ok(()), Ok((true, &[]))),
             Some(Ok(()))
         );
-        assert_eq!(plan.outcome(&observed, false, Ok(()), Ok(true)), None);
-        assert_eq!(plan.outcome(&observed, true, Ok(()), Ok(false)), None);
         assert_eq!(
-            plan.outcome(&observed, false, Err(Error::Provider), Ok(true)),
+            plan.outcome(&observed, false, Ok(()), Ok((true, &[]))),
+            None
+        );
+        assert_eq!(
+            plan.outcome(&observed, true, Ok(()), Ok((false, &[]))),
+            None
+        );
+        assert_eq!(
+            plan.outcome(&observed, false, Err(Error::Provider), Ok((true, &[]))),
             Some(Err(Error::Provider))
         );
         assert_eq!(
             plan.outcome(&observed, true, Ok(()), Err(&Error::Provider)),
             Some(Err(Error::Provider))
         );
-        assert_eq!(plan.outcome(&BTreeMap::new(), true, Ok(()), Ok(true)), None);
+        assert_eq!(
+            plan.outcome(&BTreeMap::new(), true, Ok(()), Ok((true, &[]))),
+            None
+        );
         observed.insert(id.clone(), (2, 2));
-        assert_eq!(plan.outcome(&observed, true, Ok(()), Ok(true)), None);
+        assert_eq!(plan.outcome(&observed, true, Ok(()), Ok((true, &[]))), None);
         observed.insert(id, (1, 4));
         assert_eq!(
-            plan.outcome(&observed, true, Ok(()), Ok(true)),
+            plan.outcome(&observed, true, Ok(()), Ok((true, &[]))),
             Some(Err(Error::Provider))
         );
         plan.started = now - Duration::from_secs(70);
         assert_eq!(
-            plan.outcome(&BTreeMap::new(), true, Ok(()), Ok(true)),
+            plan.outcome(&BTreeMap::new(), true, Ok(()), Ok((true, &[]))),
             Some(Err(Error::Provider))
+        );
+    }
+
+    #[test]
+    fn a_stopped_sip_account_rejects_only_its_pending_selection() {
+        let row = Arc::new(account("127.0.0.1", 5060, [20, 40, 100]));
+        let id = row.account_id().to_string();
+        let generation = row.generation();
+        let (result, _receipt) = mpsc::sync_channel(1);
+        let mut plan = PendingSelection {
+            started: Instant::now(),
+            rows: BTreeMap::from([(id.clone(), row)]),
+            result,
+        };
+        let mut observed = BTreeMap::new();
+        let stopped = Status {
+            generation,
+            state: 7,
+            ..Default::default()
+        };
+        let pending = [(
+            id.clone(),
+            Status {
+                state: 1,
+                ..stopped
+            },
+        )];
+        let stale = [(
+            id.clone(),
+            Status {
+                generation: generation + 1,
+                ..stopped
+            },
+        )];
+        for rows in [&pending[..], &stale, &[]] {
+            record_registrations(&mut observed, Vec::new(), Ok(rows));
+            assert_eq!(
+                plan.outcome(&observed, true, Ok(()), Ok((true, rows))),
+                None
+            );
+        }
+
+        // First observation may arrive after shutdown has superseded Failed.
+        let terminal = [(id.clone(), stopped)];
+        record_registrations(&mut observed, Vec::new(), Ok(&terminal));
+        assert_eq!(observed.get(&id), Some(&(generation, 0)));
+        let rejected = plan.outcome(&observed, true, Ok(()), Ok((true, &terminal)));
+
+        let iax = PreparedAccount::copy(AccountRow {
+            port_id: [1; 16],
+            account_id: [2; 16],
+            generation,
+            protocol: Protocol::Iax2,
+            server: "127.0.0.1",
+            port: 4569,
+            username: "desk",
+            credential: b"fixture-only",
+            jitter_ms: [20, 40, 100],
+        })
+        .unwrap();
+        plan.rows.insert(id, Arc::new(iax));
+        assert_eq!(
+            plan.outcome(&observed, true, Ok(()), Ok((true, &terminal))),
+            None
+        );
+
+        // Reversing to an empty selection waits for retirement, then succeeds.
+        plan.rows.clear();
+        assert_eq!(
+            plan.outcome(&observed, true, Ok(()), Ok((true, &terminal))),
+            None
+        );
+        record_registrations(&mut observed, Vec::new(), Ok(&[]));
+        assert_eq!(
+            plan.outcome(&observed, true, Ok(()), Ok((true, &[]))),
+            Some(Ok(()))
+        );
+
+        assert_eq!(
+            rejected,
+            Some(Err(Error::Provider)),
+            "a desired SIP generation already stopped before its first observation"
         );
     }
 
