@@ -13,6 +13,16 @@ mod pending;
 pub(super) use incoming::Decision;
 pub(super) use pending::Advance;
 
+// The station's existing SIP dial ownership lasts at most 35 s; Sofia still
+// supplies its own native transaction termination. Keep the independent IAX
+// window and a short, grant-bound terminal receipt grace for both transports.
+fn dial_deadlines(now: u64, lease: u64, iax: bool) -> (u64, u64) {
+    let seconds = if iax { 10 } else { 35 };
+    let deadline = lease.min(now.saturating_add(seconds * 1_000_000_000));
+    let retire = lease.min(deadline.saturating_add(3_000_000_000));
+    (deadline, retire)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Request {
@@ -96,7 +106,7 @@ impl Calls {
         if !available {
             return timeout(EXCHANGE, control.send(&response)).await.ok()?.ok();
         }
-        let window = Duration::from_nanos(request.expires - now).min(Duration::from_secs(10));
+        let (deadline, retire) = dial_deadlines(now, endpoint.expires, self.scheduled);
         // A pending-dialog lease is separate from the account. Cancelling it
         // never withdraws another registration or authorizes answered media.
         let mut early_task = JoinSet::new();
@@ -104,8 +114,12 @@ impl Calls {
             .attach(grant, control, response.clone(), Some(request.progress))
             .await?;
         early_task.spawn(owner.run());
+        // Include SIP attach time in its existing station budget; do not
+        // change the independently timed IAX native attempt.
+        let start = if self.scheduled { now } else { now_ns() };
+        let window = Duration::from_nanos(deadline.saturating_sub(start));
         if concurrent {
-            let mut attempt = pending::Attempt::new(endpoint, now);
+            let mut attempt = pending::Attempt::new(endpoint, retire);
             let ringing = Arc::clone(&attempt.ringing);
             let host = Arc::clone(host);
             let grant = grant.clone();
