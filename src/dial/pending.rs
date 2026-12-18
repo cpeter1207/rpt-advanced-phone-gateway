@@ -20,9 +20,9 @@ pub(super) struct Attempt {
 }
 
 impl Attempt {
-    pub(super) fn new(endpoint: Endpoint, now: u64) -> Self {
+    pub(super) fn new(endpoint: Endpoint, deadline: u64) -> Self {
         Self {
-            deadline: endpoint.expires.min(now + 13_000_000_000),
+            deadline,
             endpoint,
             ringing: Arc::default(),
             task: JoinSet::new(),
@@ -65,7 +65,10 @@ impl Report<'_> {
 
 impl Calls {
     pub fn expire(&mut self) {
-        let now = now_ns();
+        self.expire_at(now_ns());
+    }
+
+    fn expire_at(&mut self, now: u64) {
         self.attempts.retain(|_, attempt| now < attempt.deadline);
     }
 
