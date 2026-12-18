@@ -1,3 +1,10 @@
+rpt-advanced-phone-gateway (0.1.0~alpha2-1) trixie; urgency=medium
+
+  * Preserve the station-owned SIP dial window and bounded pending receipts.
+  * Leave IAX dial and exchange limits unchanged.
+
+ -- RPT Advanced Release Automation <cpeter1207@users.noreply.github.com>  Fri, 18 Dec 2026 03:39:38 +0000
+
 rpt-advanced-phone-gateway (0.1.0~alpha1-1) trixie; urgency=medium
 
   * Ship passive bidirectional private phone workers with exact account ownership.

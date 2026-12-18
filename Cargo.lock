@@ -558,7 +558,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "rpt-advanced-phone-gateway"
-version = "0.1.0-alpha1"
+version = "0.1.0-alpha2"
 dependencies = [
  "base64",
  "nix",
@@ -577,7 +577,7 @@ dependencies = [
 
 [[package]]
 name = "rptadv-codec-client"
-version = "0.1.0-alpha1"
+version = "0.1.0-alpha2"
 source = "git+https://github.com/cpeter1207/rptadv-codec-adapters?rev=8596809c3ff8493d705bc2f65371e9f0b6e4fef2#8596809c3ff8493d705bc2f65371e9f0b6e4fef2"
 dependencies = [
  "bindgen",
@@ -613,7 +613,7 @@ dependencies = [
 
 [[package]]
 name = "rptadv-private-phone-host"
-version = "0.1.0-alpha1"
+version = "0.1.0-alpha2"
 dependencies = [
  "bindgen",
  "libc",
@@ -630,7 +630,7 @@ dependencies = [
 
 [[package]]
 name = "rptadv-station-ipc"
-version = "0.1.0-alpha1"
+version = "0.1.0-alpha2"
 dependencies = [
  "rptadv-json",
  "rustix",
