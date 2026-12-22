@@ -486,6 +486,38 @@ fn rejected_registration_returns_no_success_receipt() {
     finish(worker, false);
 }
 
+#[test]
+fn bidirectional_sip_rejection_reports_the_retired_grant_and_never_registers() {
+    let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+    server
+        .set_read_timeout(Some(Duration::from_secs(4)))
+        .unwrap();
+    let (worker, mut station, grant) = negotiate();
+    let mut body = registration(&grant, server.local_addr().unwrap().port());
+    body["op"] = json!("register_bidirectional");
+    command(&mut station, body);
+    let mut input = [0; 8192];
+    let (request, source) = registrar::receive_register(&server, &mut input).unwrap();
+    server
+        .send_to(registrar::response(&request, 401, true).as_bytes(), source)
+        .unwrap();
+    let (authenticated, peer) = registrar::receive_register(&server, &mut input).unwrap();
+    assert_eq!(peer, source);
+    digest::check(registrar::header(&authenticated, "Authorization"));
+    server
+        .send_to(
+            registrar::response(&authenticated, 403, false).as_bytes(),
+            source,
+        )
+        .unwrap();
+    assert_eq!(
+        receive(&mut station),
+        json!({"grant":grant,"state":"registration_rejected"})
+    );
+    assert_eq!(station.read(&mut input).unwrap(), 0);
+    finish(worker, false);
+}
+
 fn provisional(
     station: &mut UnixStream,
     grant: &Value,

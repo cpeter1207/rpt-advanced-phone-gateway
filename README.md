@@ -65,6 +65,13 @@ negotiation and delivery of a single account. The client proposes
   with the exact grant. The station renews within 15 seconds by sending
   `op` equal to `observe` with that same grant. The worker verifies the
   registration again. There is no second registration operation.
+* For an initial SIP `register_bidirectional` request, the worker can reply
+  with `state` equal to `registration_rejected` and the exact grant. This
+  confirms that the native selection failed, the prior empty selection was
+  restored and the worker stopped. The account claim has been released.
+  The station may reverse the failed selection. This receipt grants no
+  registration or retry and conveys no SIP status. A lost or mismatched
+  reply leaves the outcome uncertain.
 * `withdraw` with the same grant retires the native registration. The
   worker returns `withdrawn` with the grant only after withdrawal and
   worker shutdown. Lost connections, expired renewals and invalid input

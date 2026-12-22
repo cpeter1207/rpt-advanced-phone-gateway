@@ -8,7 +8,7 @@ use nix::unistd::User;
 use registration::{Action, Grant, Mode, Registration};
 use rptadv_private_phone_host::{
     Error,
-    phone::PreparedAccount,
+    phone::{PreparedAccount, Protocol},
     selection::{NativePaths, PhoneHost},
 };
 use rptadv_station_ipc::Channel;
@@ -77,20 +77,37 @@ async fn run() -> Option<()> {
         NativePaths::installed(Path::new(&directory), sip),
         incoming,
     ));
+    let bidirectional_sip = mode == Mode::Bidirectional && account.protocol() == Protocol::Sip;
     claim.activating();
-    select(&host, vec![account]).await.ok()?;
+    if !select(&host, vec![account]).await.ok()? {
+        // Only a confirmed reversal releases the ticket. A failed or interrupted
+        // reversal still closes the channel without a terminal receipt.
+        if !bidirectional_sip {
+            return None;
+        }
+        calls.stop().await;
+        retire(&host, &mut claim)?;
+        drop(claim);
+        reply(&mut control, &grant, "registration_rejected").await?;
+        return None;
+    }
 
     // Every exit from the lease, including a truncated frame, converges on
     // real provider withdrawal. No terminal receipt precedes worker retirement.
     let requested = lease(&mut control, &host, &grant, mode, &mut calls).await;
     calls.stop().await;
-    select(&host, vec![]).await.ok()?;
+    select(&host, vec![]).await.ok()?.then_some(())?;
+    retire(&host, &mut claim)?;
+    requested?;
+    reply(&mut control, &grant, "withdrawn").await
+}
+
+fn retire(host: &PhoneHost, claim: &mut account_claim::AccountClaim) -> Option<()> {
     host.stop_within(Duration::from_secs(2))
         .ok()?
         .then_some(())?;
     claim.retired();
-    requested?;
-    reply(&mut control, &grant, "withdrawn").await
+    Some(())
 }
 
 /// Authenticate before parsing, then require a fresh worker incarnation. The
@@ -225,12 +242,9 @@ async fn reply(control: &mut Control, grant: &Grant, state: &str) -> Option<()> 
 
 /// Retain the exact owner ticket while its bounded native operation is in
 /// flight. Restore the old selection before releasing a failed transition.
-async fn select(host: &PhoneHost, rows: Vec<PreparedAccount>) -> Result<(), Error> {
+async fn select(host: &PhoneHost, rows: Vec<PreparedAccount>) -> Result<bool, Error> {
     let ticket = host.prepare(rows)?;
-    apply_selection(host, ticket)
-        .await?
-        .then_some(())
-        .ok_or(Error::Provider)
+    apply_selection(host, ticket).await
 }
 
 async fn apply_selection(host: &PhoneHost, ticket: usize) -> Result<bool, Error> {
